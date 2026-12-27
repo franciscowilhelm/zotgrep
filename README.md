@@ -77,6 +77,14 @@ By default the web UI runs on `http://127.0.0.1:23120`. You can override that wi
 zotgrep --web --port 23121
 ```
 
+**Search help** next to the first search field shows what you can enter:
+
+![ZotGrep search page with the search help open, listing example queries and what each one finds](https://raw.githubusercontent.com/franciscowilhelm/zotgrep/main/tutorial/images/search-help.png)
+
+The results show each match in context, with its page number and a link to open it in Zotero:
+
+![ZotGrep search results showing a paper, the number of matches, and a passage with the search term highlighted](https://raw.githubusercontent.com/franciscowilhelm/zotgrep/main/tutorial/images/search-results.png)
+
 ZotGrep supports a user config file for persistent defaults. You can manage the most important settings via the web UI under `General Settings`. Use that page to save defaults such as linked-file paths, result limits, and context-window size. The main search page then uses those saved defaults and keeps only per-search inputs in the form. See `Advanced` for configuring settings via a JSON file.
 
 ### Interactive Search via Command Line Interface

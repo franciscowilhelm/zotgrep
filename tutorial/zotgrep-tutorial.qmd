@@ -166,7 +166,7 @@ zotgrep --web --port 8080
 
 The search page has two main input fields:
 
-1. **Zotero Metadata Search** (required): supports `AND`, `OR`, commas, and quoted phrases
+1. **Zotero Metadata Search** (required): words, quoted phrases, `AND`, `OR`, and conditions such as `by:smith`. Click **Search help** for examples
 2. **Full-Text Search Terms** (optional): terms to search inside PDFs
 
 ---
