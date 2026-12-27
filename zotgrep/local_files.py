@@ -24,8 +24,9 @@ def read_local_file_url(url: str) -> bytes:
 def read_stored_attachment(connection: Any, key: str) -> bytes:
     """Handle Zotero's file response before HTTP redirect handling changes it.
 
-    Pyzotero 1.15.1 still passes file redirects through its HTTP client, which
-    can misroute them or inherit the HTTP hostname. Reading the original
+    Pyzotero up to 1.15.1 passed file redirects through its HTTP client, which
+    could misroute them or inherit the HTTP hostname. Later versions rework this,
+    but have not been verified here on Windows. Reading the original
     Location also lets us distinguish missing files from protocol errors.
     """
     url = (

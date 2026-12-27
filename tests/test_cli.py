@@ -94,3 +94,33 @@ class TestConfigPrecedence(unittest.TestCase):
         )
 
         self.assertEqual(config.context_sentence_window, 0)
+
+
+class TestSavedSearchArgument(unittest.TestCase):
+    def _run(self, *argv):
+        with (
+            patch.object(cli.sys, "argv", ["zotgrep", "--no-json", *argv]),
+            patch.dict(os.environ, {"ZOTGREP_CONFIG_PATH": "/nonexistent.json"}),
+            patch.object(cli, "ZoteroSearchEngine") as engine_class,
+            patch("builtins.input", side_effect=AssertionError("prompted")),
+            patch("builtins.print"),
+        ):
+            engine = engine_class.return_value
+            engine.search_zotero_and_full_text.return_value = []
+            engine.get_metadata_filters_for_output.return_value = {}
+            return cli.main(), engine_class, engine
+
+    def test_works_without_and_with_a_query(self):
+        for extra, query in (([], ""), (["--zotero", "career"], "career")):
+            with self.subTest(query=query):
+                code, engine_class, engine = self._run("--saved-search", "To review", *extra)
+
+                self.assertEqual(code, 0)
+                self.assertEqual(engine_class.call_args.args[0].saved_search, "To review")
+                self.assertEqual(engine.search_zotero_and_full_text.call_args.args[0], query)
+
+    def test_rejects_an_empty_name(self):
+        code, engine_class, _ = self._run("--saved-search", " ")
+
+        self.assertEqual(code, 1)
+        engine_class.assert_not_called()

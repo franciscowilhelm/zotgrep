@@ -22,11 +22,14 @@ from .config import (
 )
 from .result_handler import ResultHandler
 from .search_engine import ZoteroSearchEngine
-from .text_analyzer import metadata_query_uses_unsupported_operators, parse_full_text_query
+from .text_analyzer import metadata_query_uses_wildcards, parse_full_text_query
 from .version import get_runtime_version
 
 # Module-level storage for last search results (single-user localhost app)
 _last_search: Dict[str, Any] = {}
+
+# Progress of the running PDF searches, by the id that the search page chose
+_search_progress: Dict[str, Dict[str, Any]] = {}
 
 
 def _highlight_filter(text: str) -> str:
@@ -274,11 +277,10 @@ def create_app() -> Flask:
         config.metadata_search_mode = metadata_search_mode
 
         warnings: list[str] = []
-        if metadata_query_uses_unsupported_operators(zotero_query):
+        if metadata_query_uses_wildcards(zotero_query):
             warnings.append(
-                "Wildcards ('*') and parentheses are not supported in metadata queries. '*' is "
-                "passed to Zotero unchanged and matches literally; use AND, OR, commas, and "
-                "quoted phrases instead."
+                "Wildcards ('*') are not supported in metadata queries. '*' is passed to "
+                "Zotero unchanged and matches literally."
             )
 
         fulltext_terms: list[str] = []
@@ -295,6 +297,18 @@ def create_app() -> Flask:
                 )
 
         engine = ZoteroSearchEngine(config)
+        search_id = request.form.get("search_id", "")
+
+        def report_progress(done: int, total: int, title: str, matches: int) -> None:
+            _search_progress[search_id] = {
+                "done": done,
+                "total": total,
+                "title": title,
+                "matches": matches,
+            }
+
+        if search_id:
+            engine.on_progress = report_progress
         if not engine.connect_to_zotero():
             return _render_search_page(
                 config=config,
@@ -322,6 +336,8 @@ def create_app() -> Flask:
                 warnings=[*warnings, *engine.warnings],
                 fulltext_terms=fulltext_terms,
             )
+        finally:
+            _search_progress.pop(search_id, None)
 
         _last_search.update(
             {
@@ -335,6 +351,8 @@ def create_app() -> Flask:
         )
 
         summary = engine.get_search_summary(results) if results else "No results found."
+        if engine.query_interpretation:
+            summary += f" Metadata query interpreted as: {engine.query_interpretation}"
         return _render_search_page(
             config=config,
             form=form,
@@ -343,6 +361,10 @@ def create_app() -> Flask:
             warnings=[*warnings, *engine.warnings],
             fulltext_terms=fulltext_terms,
         )
+
+    @app.route("/progress/<search_id>")
+    def progress(search_id):
+        return _search_progress.get(search_id, {})
 
     @app.route("/settings", methods=["GET", "POST"])
     def settings():
@@ -455,72 +477,100 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZotGrep · {{ page_title }}</title>
+<script>
+  // Set the theme before the page is drawn. Paper replaced Solarized.
+  (function() {
+    var theme = localStorage.getItem('zotgrep-theme');
+    if (theme === 'solarized') {
+      theme = 'paper';
+    }
+    if (['mocha', 'latte', 'paper'].indexOf(theme) === -1) {
+      theme = matchMedia('(prefers-color-scheme: light)').matches ? 'latte' : 'mocha';
+    }
+    document.documentElement.setAttribute('data-theme', theme);
+  })();
+</script>
 <style>
   [data-theme="latte"] {
-    --bg: #eff1f5;
-    --card-bg: #e6e9ef;
-    --input-bg: #eff1f5;
-    --border: #bcc0cc;
-    --primary: #1d3557;
-    --primary-hover: #457b9d;
-    --text: #243447;
-    --text-muted: #5c6773;
-    --danger: #b42318;
-    --danger-bg: #fef3f2;
-    --success: #067647;
-    --success-bg: #ecfdf3;
-    --mark-bg: rgba(230, 126, 34, 0.18);
-    --context-bg: #dce0e8;
-    --overlay-bg: rgba(239,241,245,0.9);
-    --header-accent: #1d3557;
-    --btn-text: #f8fafc;
-    --advanced-bg: #dce0e8;
-    --placeholder: #8c8fa1;
+    color-scheme: light;
+    --bg: #e6e9ef;
+    --card-bg: #f8f9fc;
+    --input-bg: #ffffff;
+    --border: #c5c9d6;
+    --field-border: #8087a0;
+    --primary: #7a2fe0;
+    --primary-hover: #6322bd;
+    --text: #3c3f58;
+    --text-muted: #5c5f77;
+    --danger: #b80d33;
+    --danger-bg: #fbe9ed;
+    --warning: #8a4b08;
+    --warning-bg: #fdf1dc;
+    --warning-border: #d9a441;
+    --success: #2b701c;
+    --success-bg: #e8f4e5;
+    --mark-bg: #f7d794;
+    --context-bg: #eceef4;
+    --overlay-bg: rgba(230,233,239,0.9);
+    --header-accent: #7a2fe0;
+    --btn-text: #ffffff;
+    --advanced-bg: #eceef4;
+    --placeholder: #6c6f85;
   }
 
-  [data-theme="solarized"] {
-    --bg: #fdf6e3;
-    --card-bg: #eee8d5;
-    --input-bg: #e4ddc8;
-    --border: #d3cbb7;
-    --primary: #005f73;
-    --primary-hover: #0a9396;
-    --text: #586e75;
-    --text-muted: #6d8086;
-    --danger: #dc322f;
-    --danger-bg: #fce9e7;
-    --success: #2a9d8f;
-    --success-bg: #e5f5f2;
-    --mark-bg: rgba(181,137,0,0.22);
-    --context-bg: #e8e1cc;
-    --overlay-bg: rgba(253,246,227,0.9);
-    --header-accent: #005f73;
-    --btn-text: #fdf6e3;
-    --advanced-bg: #ddd6c0;
-    --placeholder: #93a1a1;
+  [data-theme="paper"] {
+    color-scheme: light;
+    --bg: #f1f3f1;
+    --card-bg: #ffffff;
+    --input-bg: #ffffff;
+    --border: #d5dad6;
+    --field-border: #7f8a83;
+    --primary: #17664a;
+    --primary-hover: #0f4e38;
+    --text: #1b211e;
+    --text-muted: #56605a;
+    --danger: #b42318;
+    --danger-bg: #fef3f2;
+    --warning: #7d4a00;
+    --warning-bg: #fff6dc;
+    --warning-border: #d6a62c;
+    --success: #17664a;
+    --success-bg: #e8f3ed;
+    --mark-bg: #ffe45c;
+    --context-bg: #f5f7f5;
+    --overlay-bg: rgba(241,243,241,0.9);
+    --header-accent: #17664a;
+    --btn-text: #ffffff;
+    --advanced-bg: #f5f7f5;
+    --placeholder: #69736d;
   }
 
   [data-theme="mocha"] {
+    color-scheme: dark;
     --bg: #1e1e2e;
     --card-bg: #313244;
     --input-bg: #45475a;
     --border: #585b70;
+    --field-border: #7f849c;
     --primary: #cba6f7;
     --primary-hover: #b4befe;
     --text: #cdd6f4;
     --text-muted: #bac2de;
     --danger: #f38ba8;
     --danger-bg: #45293a;
+    --warning: #f9e2af;
+    --warning-bg: #45403a;
+    --warning-border: #a8936a;
     --success: #94e2d5;
     --success-bg: #244546;
-    --mark-bg: rgba(249,226,175,0.45);
+    --mark-bg: #f9e2af;
     --mark-text: #1e1e2e;
     --context-bg: #45475a;
     --overlay-bg: rgba(30,30,46,0.9);
     --header-accent: #cba6f7;
     --btn-text: #1e1e2e;
     --advanced-bg: #313244;
-    --placeholder: #7f849c;
+    --placeholder: #b4bbd7;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -536,10 +586,7 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
       "Helvetica Neue",
       Arial,
       sans-serif;
-    background:
-      radial-gradient(circle at top right, rgba(69,123,157,0.12), transparent 28%),
-      radial-gradient(circle at left center, rgba(244,162,97,0.14), transparent 24%),
-      var(--bg);
+    background: var(--bg);
     color: var(--text);
     line-height: 1.6;
     min-height: 100vh;
@@ -615,8 +662,8 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
   .theme-switcher button:hover { transform: scale(1.12); }
   .theme-switcher button.active { border-color: var(--header-accent); transform: scale(1.12); }
   .theme-switcher button[data-set-theme="mocha"] { background: linear-gradient(135deg, #1e1e2e 50%, #cba6f7 50%); }
-  .theme-switcher button[data-set-theme="latte"] { background: linear-gradient(135deg, #eff1f5 50%, #1d3557 50%); }
-  .theme-switcher button[data-set-theme="solarized"] { background: linear-gradient(135deg, #fdf6e3 50%, #005f73 50%); }
+  .theme-switcher button[data-set-theme="latte"] { background: linear-gradient(135deg, #f8f9fc 50%, #7a2fe0 50%); }
+  .theme-switcher button[data-set-theme="paper"] { background: linear-gradient(135deg, #ffffff 50%, #17664a 50%); }
 
   .panel {
     background: var(--card-bg);
@@ -647,9 +694,9 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
     border-color: var(--danger);
   }
   .message.warning {
-    background: #fffaeb;
-    color: #b54708;
-    border-color: #f79009;
+    background: var(--warning-bg);
+    color: var(--warning);
+    border-color: var(--warning-border);
   }
   .message.success {
     background: var(--success-bg);
@@ -693,13 +740,43 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
     display: block;
     margin-top: 0.3rem;
   }
+  .label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+  }
+  .help-button {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--primary);
+    font: inherit;
+    font-size: 0.85rem;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .query-help {
+    margin-top: 0.6rem;
+    padding: 0.4rem 1rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--advanced-bg);
+    font-size: 0.85rem;
+  }
+  .query-help table { width: 100%; border-collapse: collapse; }
+  .query-help th { text-align: left; padding: 0.6rem 0 0.15rem; }
+  .query-help td { padding: 0.15rem 1rem 0.15rem 0; vertical-align: top; }
+  .query-help td:first-child { width: 45%; }
+  .query-help td:last-child { padding-right: 0; color: var(--text-muted); }
+  .query-help p { margin-top: 0.7rem; }
   .form-group input[type="text"],
   .form-group input[type="number"],
   .form-group input[type="password"],
   .form-group select {
     width: 100%;
     padding: 0.65rem 0.8rem;
-    border: 1px solid var(--border);
+    border: 1px solid var(--field-border);
     border-radius: 10px;
     font-size: 0.95rem;
     background: var(--input-bg);
@@ -707,8 +784,11 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
   }
   .form-group input:focus,
   .form-group select:focus {
-    outline: none;
     border-color: var(--primary);
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
   }
   .form-row-2,
   .form-row-3 {
@@ -949,7 +1029,37 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .loading-overlay p { margin-top: 1rem; color: var(--text-muted); font-size: 0.95rem; }
+  .loading-card {
+    width: min(26rem, calc(100vw - 2rem));
+    padding: 1.6rem;
+    text-align: center;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+  .loading-card .spinner { margin: 0 auto 0.9rem; }
+  .loading-card .spinner[hidden] { display: none; }
+  .loading-card p { color: var(--text-muted); font-size: 0.88rem; }
+  .loading-card .loading-stage { color: var(--text); font-size: 1rem; font-weight: 600; }
+  .loading-card progress {
+    display: block;
+    width: 100%;
+    height: 8px;
+    margin: 0.9rem 0 0.7rem;
+    appearance: none;
+    border: none;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--border);
+  }
+  .loading-card progress::-webkit-progress-bar { background: var(--border); }
+  .loading-card progress::-webkit-progress-value { background: var(--primary); }
+  .loading-card progress::-moz-progress-bar { background: var(--primary); }
+  .loading-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .no-results {
     text-align: center;
     padding: 2rem;
@@ -979,9 +1089,9 @@ BASE_TEMPLATE = r"""<!DOCTYPE html>
         <a href="/settings" class="nav-link {{ 'active' if active_page == 'settings' else '' }}">General Settings</a>
       </nav>
       <div class="theme-switcher">
-        <button data-set-theme="mocha" title="Mocha" class="active"></button>
-        <button data-set-theme="latte" title="Latte"></button>
-        <button data-set-theme="solarized" title="Solarized"></button>
+        <button type="button" data-set-theme="mocha" title="Mocha" aria-label="Mocha theme"></button>
+        <button type="button" data-set-theme="latte" title="Latte" aria-label="Latte theme"></button>
+        <button type="button" data-set-theme="paper" title="Paper" aria-label="Paper theme"></button>
       </div>
     </div>
   </div>
@@ -992,27 +1102,34 @@ __PAGE_CONTENT__
 </main>
 
 <div class="loading-overlay" id="loading">
-  <div class="spinner"></div>
-  <p>Searching... This may take a while for PDF processing.</p>
+  <div class="loading-card">
+    <div class="spinner" id="loading-spinner"></div>
+    <p class="loading-stage" id="loading-stage" aria-live="polite"></p>
+    <div id="loading-progress" hidden>
+      <progress id="loading-bar" aria-label="References searched"></progress>
+      <p id="loading-count"></p>
+      <p class="loading-title" id="loading-title"></p>
+    </div>
+  </div>
 </div>
 
 <script>
 (function() {
-  var saved = localStorage.getItem('zotgrep-theme') || 'mocha';
-  document.documentElement.setAttribute('data-theme', saved);
-
   var buttons = document.querySelectorAll('.theme-switcher button');
   function activate(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('zotgrep-theme', theme);
     buttons.forEach(function(button) {
-      button.classList.toggle('active', button.getAttribute('data-set-theme') === theme);
+      var active = button.getAttribute('data-set-theme') === theme;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
     });
   }
-  activate(saved);
+  activate(document.documentElement.getAttribute('data-theme'));
   buttons.forEach(function(button) {
     button.addEventListener('click', function() {
-      activate(button.getAttribute('data-set-theme'));
+      var theme = button.getAttribute('data-set-theme');
+      activate(theme);
+      localStorage.setItem('zotgrep-theme', theme);
     });
   });
 
@@ -1039,10 +1156,57 @@ __PAGE_CONTENT__
     });
   });
 
+  var helpButton = document.getElementById('query-help-button');
+  if (helpButton) {
+    helpButton.addEventListener('click', function() {
+      var help = document.getElementById('query-help');
+      help.hidden = !help.hidden;
+      helpButton.textContent = help.hidden ? 'Search help' : 'Hide help';
+      helpButton.setAttribute('aria-expanded', String(!help.hidden));
+    });
+  }
+
   var searchForm = document.getElementById('search-form');
   if (searchForm) {
+    var element = function(id) { return document.getElementById(id); };
+    var polling;
+
+    var showProgress = function(progress) {
+      if (!progress.total) {
+        return;
+      }
+      element('loading-spinner').hidden = true;
+      element('loading-progress').hidden = false;
+      element('loading-stage').textContent = 'Searching the PDFs';
+      element('loading-bar').max = progress.total;
+      element('loading-bar').value = progress.done;
+      element('loading-count').textContent =
+        'Reference ' + (progress.done + 1) + ' of ' + progress.total + ' · ' +
+        progress.matches + (progress.matches === 1 ? ' match' : ' matches') + ' so far';
+      element('loading-title').textContent = progress.title;
+    };
+
     searchForm.addEventListener('submit', function() {
-      document.getElementById('loading').classList.add('active');
+      var searchId = Date.now() + '-' + Math.random().toString(36).slice(2);
+      element('search_id').value = searchId;
+      element('loading-spinner').hidden = false;
+      element('loading-progress').hidden = true;
+      element('loading-stage').textContent = 'Searching your Zotero library';
+      element('loading').classList.add('active');
+
+      clearInterval(polling);
+      polling = setInterval(function() {
+        fetch('/progress/' + searchId)
+          .then(function(response) { return response.json(); })
+          .then(showProgress)
+          .catch(function() {});
+      }, 500);
+    });
+
+    // Coming back with the browser's Back button can restore the page as it was left.
+    window.addEventListener('pageshow', function() {
+      clearInterval(polling);
+      element('loading').classList.remove('active');
     });
   }
 })();
@@ -1071,12 +1235,60 @@ SEARCH_CONTENT_TEMPLATE = r"""
   </p>
 
   <form action="/search" method="POST" id="search-form">
+    <input type="hidden" id="search_id" name="search_id">
     <div class="form-group">
-      <label for="zotero_query">Zotero Metadata Search</label>
+      <div class="label-row">
+        <label for="zotero_query">Zotero Metadata Search</label>
+        <button type="button" class="help-button" id="query-help-button"
+                aria-expanded="false" aria-controls="query-help">Search help</button>
+      </div>
       <input type="text" id="zotero_query" name="zotero_query"
              value="{{ form.get('zotero_query', '') }}"
              placeholder='e.g. "career engagement" OR motivation' required>
-      <small>Use AND to require both terms, or OR and commas for alternatives. AND binds tighter than OR. Quote exact phrases; unquoted words are matched together without requiring adjacency.</small>
+      <small>Enter words, a &quot;quoted phrase&quot;, or a condition such as <code>by:smith</code>.</small>
+      <div id="query-help" class="query-help" hidden>
+        <table>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Words</th></tr>
+            <tr><td><code>career engagement</code></td><td>Items with both words, in any order</td></tr>
+          </tbody>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Exact phrase</th></tr>
+            <tr><td><code>&quot;career engagement&quot;</code></td><td>The words next to each other</td></tr>
+          </tbody>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Alternatives</th></tr>
+            <tr><td><code>burnout OR stress</code></td><td>Items with either word</td></tr>
+            <tr><td><code>burnout, stress</code></td><td>The same, with a comma</td></tr>
+          </tbody>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Combinations</th></tr>
+            <tr><td><code>burnout AND nurses OR teachers</code></td><td>Items with both burnout and nurses, and all items with teachers</td></tr>
+            <tr><td><code>burnout AND (nurses OR teachers)</code></td><td>Items with burnout and either of the other two</td></tr>
+          </tbody>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Search one field</th></tr>
+            <tr><td><code>by:smith</code></td><td>Author or editor</td></tr>
+            <tr><td><code>title:career</code></td><td>Title</td></tr>
+            <tr><td><code>journal:science</code></td><td>Journal or other publication</td></tr>
+            <tr><td><code>type:book</code></td><td>Item type</td></tr>
+            <tr><td><code>tag:&quot;to read&quot;</code></td><td>Tag, exact name</td></tr>
+          </tbody>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Dates</th></tr>
+            <tr><td><code>year:2018-2020</code></td><td>Published from 2018 to 2020</td></tr>
+            <tr><td><code>after:2020</code></td><td>Published in 2021 or later</td></tr>
+            <tr><td><code>added:2024</code></td><td>Added to Zotero in 2024</td></tr>
+          </tbody>
+          <tbody>
+            <tr><th colspan="2" scope="rowgroup">Leave out or check</th></tr>
+            <tr><td><code>creator is not smith</code></td><td>No author or editor named Smith</td></tr>
+            <tr><td><code>has doi</code></td><td>Items with a DOI</td></tr>
+            <tr><td><code>no tags</code></td><td>Items without tags</td></tr>
+          </tbody>
+        </table>
+        <p>You can combine all of these, for example <code>career by:smith after:2020</code>.</p>
+      </div>
     </div>
 
     <div class="form-group">

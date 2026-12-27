@@ -149,7 +149,7 @@ class TestWebSettings(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         self.assertIn(
-            "Wildcards (&#39;*&#39;) and parentheses are not supported in metadata queries", html
+            "Wildcards (&#39;*&#39;) are not supported in metadata queries", html
         )
 
     def test_search_page_preserves_filter_values_on_fulltext_validation_error(self):
@@ -214,3 +214,24 @@ class TestWebSettings(unittest.TestCase):
         self.assertEqual(passed_config.collection_filter, "Focused Review")
         self.assertEqual(passed_config.tag_filter, ["alpha", "beta"])
         self.assertEqual(passed_config.tag_match_mode, "any")
+
+    @patch("zotgrep.web.ZoteroSearchEngine")
+    def test_progress_is_available_only_while_searching(self, mock_engine):
+        app = create_app()
+        engine = mock_engine.return_value
+        engine.warnings = []
+        seen = []
+
+        def search(*_args, **_kwargs):
+            engine.on_progress(1, 3, "A title", 4)
+            seen.append(app.test_client().get("/progress/abc").get_json())
+            seen.append(app.test_client().get("/progress/other").get_json())
+            raise RuntimeError("stopped")
+
+        engine.search_zotero_and_full_text.side_effect = search
+        app.test_client().post(
+            "/search", data={"zotero_query": "x", "fulltext_terms": "y", "search_id": "abc"}
+        )
+
+        self.assertEqual(seen, [{"done": 1, "total": 3, "title": "A title", "matches": 4}, {}])
+        self.assertEqual(app.test_client().get("/progress/abc").get_json(), {})

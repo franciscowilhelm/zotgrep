@@ -997,7 +997,7 @@ class TestResultHandler(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertTrue(
             any(
-                "wildcards ('*') and parentheses are not supported in metadata queries" in call.args[0]
+                "wildcards ('*') are not supported in metadata queries" in call.args[0]
                 for call in mock_print.call_args_list
                 if call.args
             )

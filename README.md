@@ -1,8 +1,17 @@
 # ZotGrep - Enhanced Zotero Library and Full-Text PDF Search
 
-ZotGrep is a Python package that enables users to search their local Zotero library using the API and then search for full-text content within PDFs. It includes multiple output formats (CSV and Markdown) and Zotero URL integration for direct access to search results.
+ZotGrep searches your Zotero library and the PDFs in it, and shows you every match in context. For instance, a search for `fox` doesn't just tell you which papers mention foxes. It shows you the passage:
 
-The general workflow involves a) including search terms for references in the Zotero library, b) full-text search among the results for a new set of keywords. The output will contain all hits among the references. 
+> Animals differ in how they deal with obstacles. The quick brown **fox** jumps over the lazy dog. The dog, in turn, rarely responds.
+
+This way, you (and your AI agents) can quickly grasp where search terms appear and how they are used in the literature.
+
+A search has two steps:
+
+1. Find references in your Zotero library, for example by title, author, or tag.
+2. Search the PDFs of those references for the terms you are interested in.
+
+Each match comes with its page number and a link that opens the PDF in Zotero at that page.
 
 Credits: ZotGrep builds on the excellent [pyzotero](https://github.com/urschrei/pyzotero) by Stephan Hugel.
 
@@ -10,19 +19,11 @@ Disclaimer: The project includes substantial parts that were vibe-coded using Cl
 
 ## Features
 
-### Core Functionality
-- Search Zotero library metadata (titles, authors, etc.)
-- Full-text search within PDF attachments (both linked and imported files)
-- Easy-to-use web interface and advanced command line interface for power users and AI agents.
-- Support for both local linked files and Zotero-stored PDFs
-- Context-aware text extraction with highlighted search terms
-- **Multiple Output Formats**: Save search results to CSV or Markdown files
-- **CSV Export**: Structured data format with comprehensive metadata for analysis
-- **Markdown Export**: Research-friendly format with YAML frontmatter for note-taking apps
-- **Zotero URLs**: Direct links to open items and specific PDF pages in Zotero
-- **Enhanced Metadata**: Author names, publication years, and timestamps
-- **Command-line Options**: Automation-friendly with argument parsing
-- **Interactive Output Choice**: Choose between CSV, Markdown, or no file output
+- **Library search**: Find references by title, author, publication, year, tag, and more, or run a search saved in Zotero.
+- **PDF search**: Search the full text of your PDFs, whether they are stored in Zotero or linked from a folder.
+- **Matches in context**: See each search term highlighted, with as many sentences around it as you like.
+- **Web interface and command line**: Search in your browser, or use the command line for automation and AI agents.
+- **Export**: Save results as CSV, Markdown, or JSON.
 
 ## Installation
 
@@ -119,17 +120,20 @@ zotgrep --zotero "AI ethics" --item-type "journalArticle, bookSection" --tags "p
 zotgrep --zotero "measurement invariance" --collection "Focused Review"
 zotgrep --zotero '"career engagement", "career orientation"' --metadata-only
 ```
-- `--zotero` specifies the metadata search string (e.g., title, author, etc.). It supports boolean syntax: comma or `OR` for alternatives, `AND` for conjunction (`AND` binds tighter than `OR`), and double-quoted phrases for exact phrase matching. For example, `zotgrep --zotero '"career engagement", "career orientation"' --metadata-only` runs one Zotero search per alternative and merges the results.
-  - Phrases are verified against title, creator names, and date, but only in the default Title-Author-Year search mode; in Everything mode phrases fall back to "all words present" matching.
-  - `*` wildcards and parentheses are not supported in metadata queries (wildcards work only in `--fulltext` queries); `*` is passed to Zotero unchanged and matches literally.
-  - Plain queries without any operators behave exactly as before: they are passed verbatim to Zotero quick search, where space-separated words are implicitly ANDed as word matches (not phrases).
+- `--zotero` specifies the metadata search string (e.g., title, author, etc.). It supports boolean syntax: comma or `OR` for alternatives, `AND`, and double-quoted phrases for exact phrase matching. For example, `zotgrep --zotero '"career engagement", "career orientation"' --metadata-only` runs one Zotero search per alternative and merges the results.
+  - Phrases are verified against the fields that mode searches (title, short title, creator names, publication, date, court, and citation key), but only in the default Title-Author-Year search mode; in Everything mode phrases fall back to "all words present" matching.
+  - You can combine them: `burnout AND nurses OR teachers` finds items with both "burnout" and "nurses", and all items with "teachers".
+  - Parentheses group parts of a query, and conditions such as `by:smith` or `year:2018` search one field. See [Search conditions](#search-conditions).
+  - `*` wildcards are not supported in metadata queries (they work only in `--fulltext` queries); `*` is passed to Zotero unchanged and matches literally.
+  - Plain words are passed verbatim to Zotero quick search, where space-separated words are implicitly ANDed as word matches (not phrases).
   - Unquoted words within boolean alternatives are also implicitly ANDed: `career engagement OR motivation` does not require the phrase "career engagement". The Max Results limit applies to each alternative, so the merged result count can exceed it.
 - `--fulltext` optionally specifies the full-text search terms (comma-separated).
 - `--metadata-only` / `--no-fulltext` runs only the metadata search and skips PDF/full-text processing.
 - abstracts are included by default; `--no-abstract` omits them.
-- `--publication` / `--publication-title` filters results by publication title (comma-separated for multiple). This filter is applied client-side after the Zotero API metadata query.
+- `--publication` / `--publication-title` filters results by publication title (comma-separated for multiple). ZotGrep applies this filter itself, before the Max Results limit.
 - `--item-type` / `--itemtype` filters by Zotero item type (comma-separated for multiple).
 - `--collection` filters by a Zotero collection key or exact collection name.
+- `--saved-search` runs a search saved in Zotero, by exact name or key. See [Saved searches](#saved-searches).
 - `--tag` / `--tags` filters by Zotero tag (comma-separated for multiple).
 - `--tag-match {all,any}` controls whether all supplied tags are required or any single tag is enough.
 
@@ -150,7 +154,48 @@ Example with metadata filters:
 zotgrep --zotero "AI ethics" --fulltext "privacy, fairness" --item-type "journalArticle" --collection "Focused Review" --tags "privacy, fairness" --tag-match all
 ```
 
+#### Search conditions
+
+Metadata queries accept much of the search syntax introduced in Zotero 11's quick search bar. Zotero does not offer it through its API (as of Dec 2026), so ZotGrep interprets it itself, and it also works with older Zotero versions.
+
+```bash
+zotgrep --zotero 'crispr by:smith after:2020 tag:"to read"' --metadata-only
+zotgrep --zotero 'creator is smith and (tag is methods or review)' --metadata-only
+```
+
+| Field | Short form | Written out |
+|---|---|---|
+| Creator | `by:smith`, `author:smith`, `editor:smith` | `creator is not smith` |
+| Title | `title:career` | `title begins with career` |
+| Publication | `journal:science`, `in:science` | `publication contains science` |
+| Date | `year:2018`, `year:1970-2000`, `before:2020`, `after:2020-05` | `date between 2020-01 and 2020-06`, `date in the last 2 years` |
+| Added, modified | `added:2024-02`, `modified:2024` | `added between 2024-02 and 2024-06` |
+| Tag | `tag:"to read"` (exact), `no tags` | `tag contains read`, `number of tags between 2 and 5` |
+| Item type | `type:book`, `type:journal article` | `item type is not book` |
+| Other | `doi:`, `isbn:`, `url:`, `abstract:`, `language:`, `has doi`, `no abstract` | `language is en` |
+
+- Text conditions ignore case and accents. `creator is smith` matches any creator whose name contains "smith".
+- After a condition, `or` and commas can list more values: `tag:methods or review`.
+- `after:` and `since:` exclude the date itself: `after:2020` starts in 2021. Dates are written as `2020`, `2020-05`, or `2020-05-31`.
+- ZotGrep prints how it interpreted the conditions. Quote text that should not be read as a condition, such as `"title is everything"`.
+- Conditions on annotations, notes, attachments, and collections are not supported. Use `--collection` for collections.
+- Conditions without any words to search for, such as `after:2020` alone, read the whole library and can take a while.
+
+#### Saved searches
+
+`--saved-search` runs a search you saved in Zotero, so you can use any condition Zotero offers, including those on notes and annotations:
+
+```bash
+zotgrep --saved-search "To review" --metadata-only
+zotgrep --saved-search "To review" --zotero "career after:2020" --fulltext "burnout"
+```
+
+- `--zotero` is optional here and searches within the saved search's results. All other filters also apply.
+- If the saved search targets notes, attachments, or annotations, ZotGrep returns the items they belong to. It does not do so for searches that exclude something, such as "Tag is not X", because these also match unrelated attachments. In Zotero 11, you can set such a search to return items.
+
 ### Output Format Options
+
+Use CSV for spreadsheets and data analysis, Markdown for reading and note-taking apps such as Obsidian, and JSON for scripts and AI agents.
 
 #### CSV Export
 Save results to CSV format for data analysis and spreadsheet applications:
@@ -383,21 +428,24 @@ Results are organized by paper with YAML frontmatter and annotations sections, p
 
 ### Search Term Options
 
-- `--zotero "SEARCH TERMS"`: Specify Zotero metadata search terms directly (e.g., `"machine learning health"`). Supports boolean syntax: comma or `OR` for alternatives, `AND` for conjunction (`AND` binds tighter than `OR`), and double-quoted phrases for exact matching, e.g. `'"career engagement", "career orientation"'`. `*` wildcards and parentheses are not supported here (use `--fulltext` for wildcards). Plain queries without operators are passed verbatim to Zotero quick search.
-- `--fulltext "TERM1, TERM2"`: Optionally specify full-text search terms as a comma-separated list (e.g., `"algorithm, bias"`)
-- `--metadata-only` or `--no-fulltext`: Skip PDF/full-text processing and return metadata-only results
-- `--no-abstract`: Omit abstracts from output
-- `--publication "TITLE1, TITLE2"` or `--publication-title "TITLE1, TITLE2"`: Filter results by publication title (comma-separated list). Example: `"Nature, Science"`. This filter is currently applied client-side after the Zotero API metadata query, because the Zotero Web API does not expose a publication-title search parameter.
-- `--item-type "TYPE1, TYPE2"` or `--itemtype "TYPE1, TYPE2"`: Filter by Zotero item type. Example: `"journalArticle, book"`
-- `--collection "COLLECTION"`: Filter by Zotero collection key or exact collection name. Example: `"ABCD1234"` or `"Focused Review"`
-- `--tag "TAG1, TAG2"` or `--tags "TAG1, TAG2"`: Filter by Zotero tags. Example: `"privacy, fairness"`
-- `--tag-match {all,any}`: Control how multiple tags are matched. `all` requires every supplied tag; `any` accepts at least one.
+See [Direct Search via Command Line](#direct-search-via-command-line) for details and examples.
+
+- `--zotero "SEARCH TERMS"`: Search Zotero metadata, optionally with [search conditions](#search-conditions)
+- `--saved-search "NAME"`: Run a [search saved in Zotero](#saved-searches), by exact name or key
+- `--fulltext "TERM1, TERM2"`: Search the PDFs of the references found
+- `--metadata-only` or `--no-fulltext`: Skip the PDF search
+- `--no-abstract`: Leave abstracts out of the output
+- `--publication "TITLE1, TITLE2"` or `--publication-title`: Filter by publication title
+- `--item-type "TYPE1, TYPE2"` or `--itemtype`: Filter by Zotero item type, such as `journalArticle`
+- `--collection "COLLECTION"`: Filter by collection key or exact name
+- `--tag "TAG1, TAG2"` or `--tags`: Filter by Zotero tags
+- `--tag-match {all,any}`: Require all of the tags, or at least one
 
 ### Other Options
 
 - `--config CONFIG`: Path to configuration file (JSON format)
 - `--base-path PATH`: Override base attachment path
-- `--max-results N`: Maximum results per metadata search alternative (default: config file, `ZOTERO_MAX_RESULTS`, or 100)
+- `--max-results N`: Maximum results per metadata search alternative, counted after all filters (default: config file, `ZOTERO_MAX_RESULTS`, or 100)
 - `--context-window N`: Context sentence window size (default: config file, `ZOTERO_CONTEXT_WINDOW`, or 2). A window of 2 means 2 sentences before and after the keyword is found will be returned. Larger window sizes will return more sentences. Sentence splitting uses the Zotero item language when available, with a built-in fallback if no language-aware tokenizer is available at runtime.
 - `--port PORT`: Port for the local web interface when using `--web` (default: 23120)
 - `--version`: Show version information
@@ -416,66 +464,17 @@ Results are organized by paper with YAML frontmatter and annotations sections, p
 
 ## Use Cases
 
-### Research and Literature Review
+ZotGrep shows your search terms in context: the sentences around each match, along with the paper and page they come from. This helps you, or an AI agent working for you, to quickly see:
 
-- **CSV Export**: Create structured datasets for systematic literature reviews and meta-analyses
-- **Markdown Export**: Generate research notes with proper citations and page references
-- **Direct Zotero Integration**: Jump directly to source materials from search results
-
-### Academic Writing
-
-- **Evidence Collection**: Quickly locate and cite relevant passages with page-specific references
-- **Collaborative Research**: Share search results in both structured (CSV, JSON) and readable (Markdown) formats
-- **Literature Synthesis**: Build comprehensive literature reviews with organized annotations
-
-### Knowledge Management
-
-- **Research Databases**: Create searchable databases of research findings in CSV format
-- **Note-Taking Integration**: Import Markdown results into Obsidian, Notion, or other note-taking apps
-- **Concept Tracking**: Monitor mentions of specific concepts across your entire literature collection
-- **Citation Networks**: Build interconnected knowledge bases with contextual references
-
-### Workflow Integration
-
-- **Data Analysis**: Use CSV exports with R, Python, or Excel for quantitative literature analysis
-- **Documentation**: Generate Markdown reports for research documentation and sharing
-- **Reference Management**: Seamlessly integrate with existing Zotero workflows
-- **Agentic Workflows**: Let AI agents use the CLI and use JSON (highly structured and machine-readable, less human-readable) output formats.
+- where a term comes up in your library, and how different authors use it
+- which references are worth a closer look
 
 ## Troubleshooting
 
-### Common Issues
-
-1. **PDF not found errors**: For linked files, verify `BASE_ATTACHMENT_PATH` is correctly set; for Zotero-stored files, verify the attachment is available through Zotero
-2. **API connection failures**: Check Zotero credentials and internet connection
-3. **Empty search results**: Try broader search terms or check PDF text extraction
-4. **File encoding issues**: Both CSV and Markdown files use UTF-8 encoding for international characters
-5. **Markdown formatting issues**: Special characters are automatically escaped in Markdown output
-6. **Output format conflicts**: Cannot use both `--csv-only` and `--md-only` simultaneously
-
-### Debug Tips
-
-- Check Zotero sync status
-- For linked files, verify PDF files are accessible at the specified paths
-- Test with simple search terms first
-- Review console output for detailed error messages
-- For Markdown issues, check that special characters are properly handled
-- Use `--help` to see all available command-line options
-
-### Output Format Selection Guide
-
-**Choose CSV when:**
-- Performing quantitative analysis of search results
-- Importing data into spreadsheet applications
-- Conducting systematic literature reviews requiring structured data
-- Integrating with data analysis tools (R, Python, etc.)
-
-**Choose Markdown when:**
-- Taking research notes and building knowledge bases
-- Using note-taking applications like Obsidian or Notion
-- Creating readable research documentation
-- Building interconnected literature reviews
-- Sharing results in a human-readable format
+- **ZotGrep cannot connect to Zotero**: Make sure Zotero is running on the same computer. In Zotero's settings, under Advanced, "Allow other applications on this computer to communicate with Zotero" must be turned on.
+- **A PDF is not found**: For linked files, check that the base attachment path is correct (`--base-path`, `ZOTERO_BASE_ATTACHMENT_PATH`, or the web interface's General Settings). For files stored in Zotero, check that the PDF opens in Zotero.
+- **No results**: Try fewer or broader terms, and run the search with `--metadata-only` first to see which references it finds. Scanned PDFs without a text layer cannot be searched.
+- **Fewer results than expected**: ZotGrep warns you when a search reaches the result limit. Raise it with `--max-results`.
 
 ## Advanced 
 
@@ -549,15 +548,13 @@ Use `zotero-index` only if you cannot access the PDF files directly. For all oth
 
 ### Testing
 
-Run the test suite to verify functionality:
+Run the test suite with:
+
 ```bash
 uv run --group test python -m pytest
 ```
 
-This will test:
-- Zotero URL generation
-- CSV export functionality
-- Sample data processing
+The tests do not need a running Zotero.
 
 ## License
 

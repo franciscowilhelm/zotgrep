@@ -223,11 +223,31 @@ The **Zotero Metadata Search** field (and `--zotero`) accepts Boolean queries:
 | Phrase | `"career engagement"` | Exact phrase |
 | OR / comma | `"career engagement", motivation` | Either alternative |
 | AND | `burnout AND nurses` | Both must match |
-| Combined | `burnout AND nurses OR teachers` | `AND` binds tighter than `OR` |
+| Combined | `burnout AND nurses OR teachers` | Both `burnout` and `nurses`, or just `teachers` |
 
 . . .
 
-Each alternative is a separate Zotero search; results are merged without duplicates. No wildcards (`*`) or parentheses here.
+Each alternative is a separate Zotero search; results are merged without duplicates. No wildcards (`*`) here.
+
+---
+
+## Search Conditions {.smaller}
+
+Narrow a metadata query by field, as in Zotero 11's quick search bar:
+
+| Condition | Example |
+|---------------|-----------------------------------------------|
+| Creator | `by:smith` |
+| Date | `year:2018`, `year:1970-2000`, `after:2020` |
+| Publication | `journal:science` |
+| Tag | `tag:"to read"`, `no tags` |
+| Item type | `type:book` |
+| Date added | `added in the last 2 weeks` |
+| Grouping | `creator is smith and (tag is methods or review)` |
+
+. . .
+
+ZotGrep shows how it interpreted the conditions. Quote text that should not be read as a condition.
 
 ---
 
@@ -241,7 +261,7 @@ The **Full-Text Search Terms** field (and `--fulltext`) matches text inside PDFs
 | Wildcard | `algorithm*` | Prefix match, e.g. `algorithms` |
 | OR / comma | `privacy, security` | Either term |
 | AND | `privacy AND fairness` | Both on the same page |
-| Combined | `privacy AND fairness OR bias` | `AND` binds tighter than `OR` |
+| Combined | `privacy AND fairness OR bias` | Both `privacy` and `fairness`, or just `bias` |
 
 . . .
 
@@ -293,9 +313,11 @@ After a search, use the **export buttons** at the top of the results:
 
 ZotGrep ships with three visual themes, selectable from the top-right corner:
 
-- **(Catpuccin) Mocha** — dark theme (default)
-- **(Catpuccin) Latte** — light theme
-- **Solarized** — light theme with warm tones
+- **(Catppuccin) Mocha**: dark theme
+- **(Catppuccin) Latte**: light theme with purple accents
+- **Paper**: white, high-contrast theme for reading
+
+On your first visit, ZotGrep picks Mocha or Latte to match your system.
 
 Your choice is saved in the browser and persists across sessions.
 
@@ -308,10 +330,9 @@ Warning boxes above the results (or `Warning:` lines in the CLI) tell you when Z
 | Warning | What to do |
 |---------|------------|
 | A metadata search **reached the Max Results limit** | Raise **Max Results** or narrow the query |
-| Limit reached **with a publication title filter** | This filter is applied after Zotero returns results, so raise the limit |
 | **Stored PDF missing** | Restore or sync the attachment in Zotero |
 | **Linked PDF skipped** | Set `base_attachment_path`, or check that the file exists |
-| **Wildcards or parentheses** in a metadata query | Use `AND`, `OR`, commas, and quotes instead |
+| **Wildcards** in a metadata query | Use `OR` or commas to list the variants |
 
 # Part 3: Advanced Settings {background-color="#6c5ce7"}
 
@@ -327,12 +348,12 @@ Click **"Advanced Search Settings"** on the search page to expand filter options
 
 | Filter | What it does |
 |--------|-------------|
-| **Publication title** | Only show results from specific journals/venues (applied after the Zotero search) |
+| **Publication title** | Only show results from specific journals/venues |
 | **Item type** | Filter by Zotero type (`journalArticle`, `book`, etc.) |
 | **Collection** | Restrict to a Zotero collection (by key or exact name) |
 | **Tags** | Filter by Zotero tags |
 | **Tag match mode** | Require **all** tags or **any** tag |
-| **Max results** | Stage 1 results per metadata alternative (default: 100) |
+| **Max results** | Stage 1 results per metadata alternative, after filters (default: 100) |
 | **Context window** | Sentences before/after each match (default: 2) |
 | **Metadata only** | Skip PDF processing entirely |
 | **Include abstracts** | Show abstracts in result cards |
@@ -456,6 +477,12 @@ zotgrep --zotero "machine learning health" --metadata-only
 
 # Boolean metadata query: exact phrases as alternatives
 zotgrep --zotero '"career engagement", "career orientation"' --metadata-only
+
+# Search conditions
+zotgrep --zotero 'career by:hirschi after:2020' --metadata-only
+
+# Search saved in Zotero, by name or key
+zotgrep --saved-search "To review" --metadata-only
 
 # With full-text search
 zotgrep --zotero "AI ethics" --fulltext "privacy AND fairness, bias"
