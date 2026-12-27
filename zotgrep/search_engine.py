@@ -7,7 +7,7 @@ PDF full-text search, and result processing.
 
 from dataclasses import dataclass
 import re
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Callable, List, Dict, Any, Optional, Tuple
 from pyzotero import zotero
 
 from .config import ZotGrepConfig
@@ -87,6 +87,9 @@ class ZoteroSearchEngine:
         self.warnings: List[str] = []
         # How a query with conditions was understood, for display to the user.
         self.query_interpretation: Optional[str] = None
+        # Called during the PDF search with the number of references done, their
+        # total, the title of the current one, and the number of matches so far.
+        self.on_progress: Optional[Callable[[int, int, str, int], None]] = None
         self.metadata_filters_for_output = self._build_metadata_filters_for_output(
             self._normalize_metadata_filters(),
             None,
@@ -166,6 +169,8 @@ class ZoteroSearchEngine:
             item_key = item_data.get('key', 'N/A')
             
             print(f"\n[{item_index + 1}/{len(items)}] Processing: '{item_title}'")
+            if self.on_progress:
+                self.on_progress(item_index, len(items), item_title, len(all_findings))
             
             # Process PDFs for this item
             findings, summary_lines = self._process_item_pdfs(

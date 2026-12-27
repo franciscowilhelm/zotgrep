@@ -7,6 +7,9 @@
 - Search conditions in metadata queries, following Zotero 11's quick search syntax: `by:`, `journal:`, `year:`, `before:`, `after:`, `added:`, `tag:`, `type:`, and others, written-out forms such as `creator is smith`, date and tag-count ranges, and `has doi` / `no tags`. ZotGrep shows how it interpreted them.
 - `--saved-search` runs a search saved in Zotero, by name or key, on its own or combined with `--zotero` and the other filters.
 - Parentheses in metadata queries, and quoted phrases next to other terms without `AND`.
+- "Search help" in the web interface, with examples of what you can enter in the metadata search.
+- The web interface shows the progress of a PDF search: the current reference, how many are left, and the matches so far.
+- "Paper", a white, high-contrast theme for the web interface. It replaces Solarized.
 
 ### Fixed
 
@@ -18,6 +21,8 @@
 - Metadata queries that look like a condition, such as `title is everything`, are now read as one. Quote them to search for the text.
 - Tag filters and multiple item types are now sent to Zotero instead of being applied only to the returned results.
 - Searches with a publication title filter or quoted phrase request all matches from Zotero, so very broad queries can take longer.
+- Redesigned the Latte theme, and made highlighted matches and warnings easier to read in Mocha.
+- The web interface follows the system's light or dark setting until you choose a theme.
 - Updated the Pyzotero minimum and lockfile to 1.18.0.
 
 ## 3.2.1 - 2026-09-16

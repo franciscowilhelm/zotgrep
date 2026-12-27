@@ -680,6 +680,21 @@ class TestZoteroSearchEngine(unittest.TestCase):
                 self.assertEqual(self._keys(engine._search_metadata("")), expected)
                 self.assertEqual(len(engine.warnings), 0 if expected else 1)
 
+    def test_reports_progress_for_each_reference(self):
+        engine = self._engine()
+        engine._search_metadata = Mock(
+            return_value=[self._item("ITEM1", title="One"), self._item("ITEM2", title="Two")]
+        )
+        engine._process_item_pdfs = Mock(return_value=([{}, {}], []))
+        engine.on_progress = Mock()
+
+        engine.search_zotero_and_full_text("career", "term")
+
+        self.assertEqual(
+            [call.args for call in engine.on_progress.call_args_list],
+            [(0, 2, "One", 0), (1, 2, "Two", 2)],
+        )
+
     def test_saved_search_errors(self):
         for name, message in (("missing", "was not found"), ("Twice", "SRCH0002, SRCH0003")):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):

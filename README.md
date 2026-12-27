@@ -120,8 +120,9 @@ zotgrep --zotero "AI ethics" --item-type "journalArticle, bookSection" --tags "p
 zotgrep --zotero "measurement invariance" --collection "Focused Review"
 zotgrep --zotero '"career engagement", "career orientation"' --metadata-only
 ```
-- `--zotero` specifies the metadata search string (e.g., title, author, etc.). It supports boolean syntax: comma or `OR` for alternatives, `AND` for conjunction (`AND` binds tighter than `OR`), and double-quoted phrases for exact phrase matching. For example, `zotgrep --zotero '"career engagement", "career orientation"' --metadata-only` runs one Zotero search per alternative and merges the results.
+- `--zotero` specifies the metadata search string (e.g., title, author, etc.). It supports boolean syntax: comma or `OR` for alternatives, `AND`, and double-quoted phrases for exact phrase matching. For example, `zotgrep --zotero '"career engagement", "career orientation"' --metadata-only` runs one Zotero search per alternative and merges the results.
   - Phrases are verified against the fields that mode searches (title, short title, creator names, publication, date, court, and citation key), but only in the default Title-Author-Year search mode; in Everything mode phrases fall back to "all words present" matching.
+  - You can combine them: `burnout AND nurses OR teachers` finds items with both "burnout" and "nurses", and all items with "teachers".
   - Parentheses group parts of a query, and conditions such as `by:smith` or `year:2018` search one field. See [Search conditions](#search-conditions).
   - `*` wildcards are not supported in metadata queries (they work only in `--fulltext` queries); `*` is passed to Zotero unchanged and matches literally.
   - Plain words are passed verbatim to Zotero quick search, where space-separated words are implicitly ANDed as word matches (not phrases).

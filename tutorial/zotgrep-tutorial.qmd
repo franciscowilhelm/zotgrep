@@ -223,7 +223,7 @@ The **Zotero Metadata Search** field (and `--zotero`) accepts Boolean queries:
 | Phrase | `"career engagement"` | Exact phrase |
 | OR / comma | `"career engagement", motivation` | Either alternative |
 | AND | `burnout AND nurses` | Both must match |
-| Combined | `burnout AND nurses OR teachers` | `AND` binds tighter than `OR` |
+| Combined | `burnout AND nurses OR teachers` | Both `burnout` and `nurses`, or just `teachers` |
 
 . . .
 
@@ -261,7 +261,7 @@ The **Full-Text Search Terms** field (and `--fulltext`) matches text inside PDFs
 | Wildcard | `algorithm*` | Prefix match, e.g. `algorithms` |
 | OR / comma | `privacy, security` | Either term |
 | AND | `privacy AND fairness` | Both on the same page |
-| Combined | `privacy AND fairness OR bias` | `AND` binds tighter than `OR` |
+| Combined | `privacy AND fairness OR bias` | Both `privacy` and `fairness`, or just `bias` |
 
 . . .
 
@@ -313,9 +313,11 @@ After a search, use the **export buttons** at the top of the results:
 
 ZotGrep ships with three visual themes, selectable from the top-right corner:
 
-- **(Catpuccin) Mocha** — dark theme (default)
-- **(Catpuccin) Latte** — light theme
-- **Solarized** — light theme with warm tones
+- **(Catppuccin) Mocha**: dark theme
+- **(Catppuccin) Latte**: light theme with purple accents
+- **Paper**: white, high-contrast theme for reading
+
+On your first visit, ZotGrep picks Mocha or Latte to match your system.
 
 Your choice is saved in the browser and persists across sessions.
 
