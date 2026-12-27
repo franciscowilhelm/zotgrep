@@ -13,13 +13,17 @@ from pyzotero import zotero
 from .config import ZotGrepConfig
 from .pdf_processor import PDFProcessor
 from .local_files import read_stored_attachment
-from .text_analyzer import (
-    FullTextQuery,
-    MetadataQueryParser,
-    TextAnalyzer,
-    metadata_query_is_boolean,
-    parse_full_text_query,
+from .metadata_query import (
+    PUBLICATION_FIELDS,
+    TITLE_FIELDS,
+    Condition,
+    MetadataQuery,
+    TextTerm,
+    matches_condition,
+    parse_metadata_query,
+    quick_search_words,
 )
+from .text_analyzer import FullTextQuery, TextAnalyzer, parse_full_text_query
 from .result_handler import ResultHandler
 
 
@@ -27,6 +31,7 @@ from .result_handler import ResultHandler
 class MetadataFilters:
     item_types: List[str]
     collection: Optional[str]
+    saved_search: Optional[str]
     tags: List[str]
     tag_match_mode: str
     publication_titles: List[str]
@@ -39,9 +44,33 @@ class ResolvedCollection:
     name: str
 
 
+@dataclass
+class SavedSearchResults:
+    """The references found by a search saved in Zotero."""
+    key: str
+    name: str
+    items: Dict[str, Dict[str, Any]]
+
+
 class ZoteroSearchEngine:
     """Main search engine that orchestrates the search process."""
     COLLECTION_KEY_PATTERN = re.compile(r"^[A-Z0-9]{8}$", re.IGNORECASE)
+    # Fields Zotero's titleCreatorYear quick search matches besides creators.
+    _PHRASE_FIELDS = (
+        *TITLE_FIELDS, *PUBLICATION_FIELDS,
+        "date", "dateDecided", "dateEnacted", "issueDate",
+        "shortTitle", "court", "citationKey",
+    )
+    # Pyzotero gives up on a request after 30 seconds, so fetch large result
+    # sets in pages.
+    _PAGE_SIZE = 1000
+    # Saved search conditions that only notes, attachments, or annotations match.
+    _CHILD_CONDITIONS = {
+        "note", "fulltextContent", "fileTypeID", "attachmentStorageType", "lastRead",
+        "annotationText", "annotationComment", "annotationType", "annotationColor",
+        "annotationAuthor",
+    }
+    _NEGATED_OPERATORS = {"isNot", "doesNotContain", "isEmpty"}
     
     def __init__(self, config: ZotGrepConfig):
         """
@@ -56,6 +85,8 @@ class ZoteroSearchEngine:
         self.result_handler = ResultHandler()
         self.zot_conn = None
         self.warnings: List[str] = []
+        # How a query with conditions was understood, for display to the user.
+        self.query_interpretation: Optional[str] = None
         self.metadata_filters_for_output = self._build_metadata_filters_for_output(
             self._normalize_metadata_filters(),
             None,
@@ -185,6 +216,7 @@ class ZoteroSearchEngine:
         return MetadataFilters(
             item_types=self._normalize_csv_filter(self.config.item_type_filter or []),
             collection=(self.config.collection_filter or "").strip() or None,
+            saved_search=(self.config.saved_search or "").strip() or None,
             tags=self._normalize_csv_filter(self.config.tag_filter or []),
             tag_match_mode=(self.config.tag_match_mode or "all").strip().lower() or "all",
             publication_titles=self._normalize_csv_filter(
@@ -196,6 +228,7 @@ class ZoteroSearchEngine:
         self,
         filters: MetadataFilters,
         resolved_collection: Optional[ResolvedCollection],
+        saved_search: Optional[SavedSearchResults] = None,
     ) -> Dict[str, Any]:
         collection_value: Optional[Dict[str, str]] = None
         if resolved_collection:
@@ -211,13 +244,20 @@ class ZoteroSearchEngine:
                 "name": "",
             }
 
-        return {
+        output = {
             "item_types": list(filters.item_types),
             "collection": collection_value,
             "tags": list(filters.tags),
             "tag_match_mode": filters.tag_match_mode,
             "publication_titles": list(filters.publication_titles),
         }
+        if filters.saved_search:
+            output["saved_search"] = {
+                "input": filters.saved_search,
+                "key": saved_search.key if saved_search else "",
+                "name": saved_search.name if saved_search else "",
+            }
+        return output
 
     def _normalize_full_text_query(
         self,
@@ -246,35 +286,42 @@ class ZoteroSearchEngine:
             if self.config.metadata_search_mode == "everything"
             else "title, author & year"
         )
-        print(f"--- Stage 1: Searching Zotero metadata for: '{search_terms}' [{mode_label}] ---")
         filters = self._normalize_metadata_filters()
+        query: Optional[MetadataQuery] = None
+        if search_terms.strip() or not filters.saved_search:
+            print(
+                f"--- Stage 1: Searching Zotero metadata for: '{search_terms}' [{mode_label}] ---"
+            )
+            query = self._parse_metadata_query(search_terms)
+        else:
+            self.query_interpretation = None
+            print(f"--- Stage 1: Running saved Zotero search: '{filters.saved_search}' ---")
 
         try:
             resolved_collection = self._resolve_collection_filter(filters.collection)
+            saved_search = (
+                self._run_saved_search(filters.saved_search) if filters.saved_search else None
+            )
             self.metadata_filters_for_output = self._build_metadata_filters_for_output(
                 filters,
                 resolved_collection,
+                saved_search,
             )
             self._print_active_metadata_filters(self.metadata_filters_for_output)
 
             items = self._fetch_metadata_items(
                 search_terms,
+                query,
                 filters,
                 resolved_collection,
+                saved_search,
             )
 
-            if not metadata_query_is_boolean(search_terms) and len(items) >= self.config.max_results_stage1:
-                cli_warning, web_warning = self._build_stage1_limit_warnings(
-                    len(items),
-                    filters,
-                )
+            if not (query and query.is_structured) and len(items) >= self.config.max_results_stage1:
+                cli_warning, web_warning = self._build_stage1_limit_warnings(len(items))
                 self.warnings.append(web_warning)
                 print(f"  Warning: {cli_warning}")
 
-            items = self._filter_items_by_item_type(items, filters.item_types)
-            items = self._filter_items_by_tags(items, filters.tags, filters.tag_match_mode)
-            items = self._filter_items_by_publication_title(items)
-            
             if not items:
                 print("No references found matching metadata search terms.")
                 
@@ -289,7 +336,6 @@ class ZoteroSearchEngine:
     def _build_stage1_limit_warnings(
         self,
         item_count: int,
-        filters: MetadataFilters,
     ) -> Tuple[str, str]:
         cli_warning = (
             f"Metadata search returned {item_count} results, which equals the current "
@@ -303,61 +349,67 @@ class ZoteroSearchEngine:
             f"or narrowing your query."
         )
 
-        if filters.publication_titles:
-            suffix = (
-                " Publication title filtering is applied client-side after the API response, "
-                "so additional matches in the requested publication(s) may have been missed."
-            )
-            cli_warning += suffix
-            web_warning += suffix
-
         return cli_warning, web_warning
+
+    def _parse_metadata_query(self, search_terms: str) -> MetadataQuery:
+        """Parse the metadata query and report how its conditions were understood."""
+        self.query_interpretation = None
+        try:
+            query = parse_metadata_query(search_terms)
+            has_conditions = query.has_conditions
+        except ValueError as exc:
+            raise ValueError(
+                f"The metadata query '{search_terms}' could not be parsed: {exc}"
+            ) from exc
+        if has_conditions:
+            self.query_interpretation = str(query)
+            print(f"Interpreted as: {self.query_interpretation}")
+        return query
 
     def _fetch_metadata_items(
         self,
         search_terms: str,
+        query: Optional[MetadataQuery],
         filters: MetadataFilters,
         resolved_collection: Optional[ResolvedCollection],
+        saved_search: Optional[SavedSearchResults] = None,
     ) -> List[Dict[str, Any]]:
         """
         Fetch Zotero metadata items for the given search terms.
 
-        If ``search_terms`` contains no boolean syntax (comma, quotes, AND/OR),
-        a single API call is issued with the verbatim string, matching the
-        pre-boolean-search behavior exactly.
-
-        Otherwise the query is parsed with ``MetadataQueryParser``, converted
-        to disjunctive normal form (OR of AND-groups), and one API call is
-        issued per OR-branch (space-joining the branch's terms, since Zotero
-        quick search implicitly ANDs space-separated words). Results are
-        unioned across branches, deduplicated by item key.
+        Plain words are sent to Zotero verbatim in a single search. Any other
+        query is expanded to alternatives (OR of AND-groups) with one search
+        each: free text is space-joined, since Zotero's quick search implicitly
+        ANDs words, and conditions are checked on the returned items. Results
+        are merged and deduplicated by item key. A saved search restricts all
+        of them, or provides the results itself if there is no query.
         """
-        if not metadata_query_is_boolean(search_terms):
+        if query is None or not query.is_structured:
             return self._fetch_metadata_items_for_query(
-                search_terms,
+                search_terms.strip() if query is None else search_terms,
                 filters,
                 resolved_collection,
+                saved_search=saved_search,
             )
 
-        try:
-            parsed_query = MetadataQueryParser(search_terms).parse()
-        except ValueError as exc:
-            raise ValueError(
-                f"The metadata query '{search_terms}' could not be parsed as a "
-                f"boolean query: {exc}"
-            ) from exc
-
-        branches = parsed_query.to_dnf()
+        branches = query.alternatives()
         merged_items: List[Dict[str, Any]] = []
         seen_keys: set[str] = set()
 
-        for branch_terms in branches:
+        for branch in branches:
+            branch_terms = [literal.value for literal in branch if isinstance(literal, TextTerm)]
+            conditions = [literal for literal in branch if isinstance(literal, Condition)]
             branch_query = " ".join(branch_terms)
             branch_items = self._fetch_metadata_items_for_query(
                 branch_query,
                 filters,
                 resolved_collection,
+                branch_terms,
+                conditions,
+                saved_search,
             )
+            if conditions:
+                branch_query = " AND ".join(str(literal) for literal in branch)
 
             if len(branch_items) >= self.config.max_results_stage1:
                 warning = (
@@ -368,8 +420,6 @@ class ZoteroSearchEngine:
                 )
                 self.warnings.append(warning)
                 print(f"  Warning: {warning}")
-
-            branch_items = self._verify_phrase_terms_client_side(branch_items, branch_terms)
 
             for item in branch_items:
                 item_key = item.get("data", {}).get("key")
@@ -390,28 +440,173 @@ class ZoteroSearchEngine:
         query: str,
         filters: MetadataFilters,
         resolved_collection: Optional[ResolvedCollection],
+        branch_terms: Optional[List[str]] = None,
+        conditions: Optional[List[Condition]] = None,
+        saved_search: Optional[SavedSearchResults] = None,
     ) -> List[Dict[str, Any]]:
-        """Issue a single Zotero quick-search API call, routed by active filters."""
-        kwargs: Dict[str, Any] = {
-            "q": query,
-            "limit": self.config.max_results_stage1,
-            "qmode": self.config.metadata_search_mode,
-        }
+        """
+        Run one Zotero quick search and apply the active filters and result limit.
 
-        single_item_type = filters.item_types[0] if len(filters.item_types) == 1 else None
+        Zotero applies ``limit`` after its own filtering, so it is only safe to
+        send when nothing is filtered afterwards. Otherwise all matches are
+        requested and the limit is applied here, so that filtered-out items
+        cannot crowd out matching ones.
+        """
+        terms = branch_terms or []
+        conditions = conditions or []
+        limit = self.config.max_results_stage1
+        filters_locally = bool(
+            filters.tags
+            or filters.publication_titles
+            or len(filters.item_types) > 1
+            or conditions
+            or saved_search
+            or self._phrase_terms_to_verify(terms)
+        )
+        kwargs = self._build_quick_search_parameters(query, conditions)
 
+        item_types = [" || ".join(filters.item_types)] if filters.item_types else []
+        item_types.extend(self._build_condition_parameters(conditions, "type"))
+        # Attachments are left out unless a type was asked for.
+        wants_type = filters.item_types or any(
+            condition.field == "type" and condition.operator == "is" for condition in conditions
+        )
+        if not wants_type and not resolved_collection:
+            item_types.insert(0, "-attachment")
+        if item_types:
+            # Repeated parameters are ANDed.
+            kwargs["itemType"] = item_types[0] if len(item_types) == 1 else item_types
+
+        tags = self._build_tag_parameter(filters.tags, filters.tag_match_mode)
+        condition_tags = self._build_condition_parameters(conditions, "tag")
+        if condition_tags:
+            tags = [*([tags] if isinstance(tags, str) else tags or []), *condition_tags]
+        if tags:
+            kwargs["tag"] = tags
+
+        arguments: Tuple[str, ...] = ()
         if resolved_collection:
-            if single_item_type:
-                kwargs["itemType"] = single_item_type
-            return self.zot_conn.collection_items_top(resolved_collection.key, **kwargs)
+            fetch, arguments = self.zot_conn.collection_items_top, (resolved_collection.key,)
+        elif filters.item_types or "q" not in kwargs:
+            fetch = self.zot_conn.top
+        else:
+            fetch = self.zot_conn.items
 
-        if filters.item_types:
-            if single_item_type:
-                kwargs["itemType"] = single_item_type
-            return self.zot_conn.top(**kwargs)
+        if not filters_locally:
+            return fetch(*arguments, limit=limit, **kwargs)
+        if saved_search and not query:
+            # Nothing to look up in Zotero: check the saved search's own results.
+            items = [
+                item for item in saved_search.items.values()
+                if (wants_type or item.get("data", {}).get("itemType") != "attachment")
+                and (
+                    not resolved_collection
+                    or resolved_collection.key in item.get("data", {}).get("collections", [])
+                )
+            ]
+        else:
+            items = self._fetch_all_pages(fetch, *arguments, **kwargs)
+            if saved_search:
+                items = [
+                    item for item in items
+                    if item.get("data", {}).get("key") in saved_search.items
+                ]
 
-        kwargs["itemType"] = "-attachment"
-        return self.zot_conn.items(**kwargs)
+        # With a tag or multi-type filter, Zotero's top-level endpoints also
+        # return matching child items, which must not appear as references.
+        # Conditions describe references too, so they never select child items.
+        is_top_level = resolved_collection or filters.item_types
+        if conditions or (is_top_level and len(filters.item_types) != 1):
+            items = [item for item in items if not item.get("data", {}).get("parentItem")]
+
+        items = [
+            item for item in items
+            if all(matches_condition(condition, item) for condition in conditions)
+        ]
+        items = self._verify_phrase_terms_client_side(items, terms)
+        items = self._filter_items_by_item_type(items, filters.item_types)
+        items = self._filter_items_by_tags(items, filters.tags, filters.tag_match_mode)
+        items = self._filter_items_by_publication_title(items)
+        return items[:limit]
+
+    def _build_quick_search_parameters(
+        self,
+        query: str,
+        conditions: List[Condition],
+    ) -> Dict[str, Any]:
+        """
+        Build the ``q`` and ``qmode`` parameters.
+
+        The API has no parameters for most conditions, so words that a
+        condition implies are added to the quick search to avoid fetching far
+        more items than needed.
+        """
+        mode = self.config.metadata_search_mode
+        words = quick_search_words(conditions, mode)
+        if not query and conditions:
+            # Without free text, either mode is valid: use the one that narrows.
+            for mode in ("titleCreatorYear", "everything"):
+                words = quick_search_words(conditions, mode)
+                if words:
+                    break
+        full_query = " ".join([query, *words]).strip()
+        return {"q": full_query, "qmode": mode} if full_query or not conditions else {}
+
+    def _fetch_all_pages(self, fetch: Any, *arguments: str, **kwargs: Any) -> List[Dict[str, Any]]:
+        """Fetch all matching items, regardless of the result limit."""
+        items: List[Dict[str, Any]] = []
+        while True:
+            if items:
+                kwargs["start"] = len(items)
+            page = fetch(*arguments, limit=self._PAGE_SIZE, **kwargs)
+            items.extend(page)
+            if len(page) < self._PAGE_SIZE:
+                return items
+
+    @classmethod
+    def _build_condition_parameters(cls, conditions: List[Condition], field: str) -> List[str]:
+        """Translate tag or item type conditions to Zotero's search syntax."""
+        parameters: List[str] = []
+        for condition in conditions:
+            if condition.field != field or condition.operator not in {"is", "is not"}:
+                continue
+            parameter = cls._build_tag_parameter([condition.value], "all")
+            if parameter:
+                negation = "-" if condition.operator == "is not" else ""
+                parameters.append(negation + parameter[0])
+        return parameters
+
+    @staticmethod
+    def _build_tag_parameter(tags: List[str], match_mode: str) -> Optional[str | List[str]]:
+        """
+        Translate the tag filter to Zotero's ``tag`` search syntax.
+
+        Repeated parameters are ANDed and ``||`` means OR. The result only
+        narrows the request; exact matching still happens client-side.
+        """
+        # A literal "||" or leading "\\-" cannot be escaped, so leave such tags to
+        # the local filter.
+        expressible = [
+            tag for tag in tags if "||" not in tag and not tag.startswith("\\-")
+        ]
+        if not expressible:
+            return None
+
+        def escape(value: str) -> str:
+            # An unescaped leading "-" negates the condition.
+            return "\\" + value if value.startswith("-") else value
+
+        if match_mode == "any":
+            if len(expressible) != len(tags):
+                return None
+            return escape(" || ".join(tags))
+        return [escape(tag) for tag in expressible]
+
+    def _phrase_terms_to_verify(self, terms: List[str]) -> List[str]:
+        """Return the multi-word terms that must be verified client-side."""
+        if self.config.metadata_search_mode != "titleCreatorYear":
+            return []
+        return [term for term in terms if re.search(r"\s", term)]
 
     def _verify_phrase_terms_client_side(
         self,
@@ -425,7 +620,7 @@ class ZoteroSearchEngine:
         quick search for a quoted phrase like "career engagement" can return
         items that merely contain both words somewhere, not adjacent. This
         only matters in ``titleCreatorYear`` mode, where the fields Zotero
-        matched against (title, creator names, date) are cheaply available on
+        matched against (see ``_PHRASE_FIELDS``, plus creators) are available on
         the item payload already returned. In ``everything`` mode the match
         may come from indexed full-text content that isn't present on the
         item payload, so verification is skipped there.
@@ -434,10 +629,7 @@ class ZoteroSearchEngine:
         (multi-word terms only arise from quoted phrases in the boolean
         grammar). Items failing verification for any phrase term are dropped.
         """
-        if self.config.metadata_search_mode != "titleCreatorYear":
-            return items
-
-        phrase_terms = [term for term in branch_terms if re.search(r"\s", term)]
+        phrase_terms = self._phrase_terms_to_verify(branch_terms)
         if not phrase_terms:
             return items
 
@@ -448,7 +640,7 @@ class ZoteroSearchEngine:
         return verified_items
 
     def _item_matches_phrase(self, item: Dict[str, Any], phrase: str) -> bool:
-        """Check whether an item's title, creators, or date contain a phrase."""
+        """Check whether a field searched by Title-Creator-Year mode contains a phrase."""
         # Metadata does not support the full-text engine's '*' wildcards.
         literal_phrase = r"\s+".join(re.escape(word) for word in phrase.split())
         if phrase[0].isalnum():
@@ -458,12 +650,7 @@ class ZoteroSearchEngine:
         pattern = re.compile(literal_phrase, re.IGNORECASE)
         data = item.get("data", {})
 
-        title = data.get("title", "") or ""
-        if pattern.search(title):
-            return True
-
-        date = data.get("date", "") or ""
-        if pattern.search(date):
+        if any(pattern.search(str(data.get(field) or "")) for field in self._PHRASE_FIELDS):
             return True
 
         for creator in data.get("creators", []):
@@ -524,6 +711,100 @@ class ZoteroSearchEngine:
             key=match_data.get("key", ""),
             name=match_data.get("name", candidate),
         )
+
+    def _run_saved_search(self, name_or_key: str) -> SavedSearchResults:
+        """Run a search saved in Zotero and return the references it finds."""
+        searches = [search.get("data", {}) for search in self.zot_conn.searches(limit=None)]
+        matches = [data for data in searches if data.get("key") == name_or_key.upper()] or [
+            data for data in searches
+            if data.get("name", "").strip().lower() == name_or_key.lower()
+        ]
+        if not matches:
+            raise ValueError(
+                f"Saved search '{name_or_key}' was not found. Use its exact name or key."
+            )
+        if len(matches) > 1:
+            keys = ", ".join(sorted(data["key"] for data in matches))
+            raise ValueError(
+                f"Saved search name '{name_or_key}' is ambiguous. Use a key instead: {keys}."
+            )
+
+        search = matches[0]
+        found = self._fetch_all_pages(self._request_saved_search_page, search["key"])
+        references = self._collect_references(found, self._targets_child_items(search))
+        if found and not references:
+            warning = (
+                f"Saved search '{search['name']}' found only notes, attachments, or annotations. "
+                "In Zotero, change the search to return items."
+            )
+            self.warnings.append(warning)
+            print(f"  Warning: {warning}")
+        print(f"Saved search '{search['name']}' found {len(references)} reference(s).")
+        return SavedSearchResults(search["key"], search["name"], references)
+
+    def _request_saved_search_page(
+        self, key: str, limit: int, start: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """Request saved search results, which pyzotero has no method for."""
+        connection = self.zot_conn
+        response = connection.client.get(
+            f"{connection.endpoint.rstrip('/')}/{connection.library_type}/"
+            f"{connection.library_id}/searches/{key}/items",
+            params={"format": "json", "limit": limit, "start": start},
+            headers={"Zotero-API-Version": "3"},
+            timeout=120,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def _targets_child_items(self, search: Dict[str, Any]) -> bool:
+        """
+        Check whether a saved search is about notes, attachments, or annotations.
+
+        Then their parent items are the references it found. For other searches,
+        child items match incidentally: "tag is not X" also finds every untagged
+        PDF, whose parent item may well have the tag.
+        """
+        conditions = search.get("conditions") or []
+        for condition in conditions:
+            if condition.get("condition") == "resultLevel":
+                return condition.get("operator") != "item"
+        # Names can carry a mode, as in "fulltextContent/regexp".
+        names = {str(condition.get("condition")).split("/")[0] for condition in conditions}
+        operators = {condition.get("operator") for condition in conditions}
+        return bool(names & self._CHILD_CONDITIONS) and not operators & self._NEGATED_OPERATORS
+
+    def _collect_references(
+        self, items: List[Dict[str, Any]], include_parents: bool,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Return the top-level items by key, optionally adding parents of child items."""
+        references: Dict[str, Dict[str, Any]] = {}
+        seen = {item["data"]["key"] for item in items}
+        while items:
+            parents: List[str] = []
+            for item in items:
+                parent = item["data"].get("parentItem")
+                if not parent:
+                    references[item["data"]["key"]] = item
+                elif include_parents and parent not in seen:
+                    seen.add(parent)
+                    parents.append(parent)
+            items = []
+            for index in range(0, len(parents), 50):
+                keys = parents[index:index + 50]
+                # Zotero also returns the children of the requested items.
+                items.extend(
+                    item for item in self._fetch_all_pages(
+                        self.zot_conn.items, itemKey=",".join(keys)
+                    )
+                    if item["data"]["key"] in keys
+                )
+        # Most recently modified first, like Zotero's own results.
+        return dict(sorted(
+            references.items(),
+            key=lambda entry: entry[1]["data"].get("dateModified") or "",
+            reverse=True,
+        ))
 
     def _print_active_metadata_filters(self, metadata_filters: Dict[str, Any]) -> None:
         if metadata_filters.get("item_types"):

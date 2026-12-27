@@ -35,6 +35,7 @@ class ZotGrepConfig:
     debug_publication_filter: bool = False
     item_type_filter: Optional[List[str]] = None
     collection_filter: Optional[str] = None
+    saved_search: Optional[str] = None
     tag_filter: Optional[List[str]] = None
     tag_match_mode: str = "all"
 
@@ -209,6 +210,8 @@ def print_config_info(config: ZotGrepConfig) -> None:
         print(f"Item type filter: {', '.join(config.item_type_filter)}")
     if config.collection_filter:
         print(f"Collection filter: {config.collection_filter}")
+    if config.saved_search:
+        print(f"Saved search: {config.saved_search}")
     if config.tag_filter:
         print(f"Tag filter ({config.tag_match_mode}): {', '.join(config.tag_filter)}")
     if config.metadata_search_mode != "titleCreatorYear":

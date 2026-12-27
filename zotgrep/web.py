@@ -22,7 +22,7 @@ from .config import (
 )
 from .result_handler import ResultHandler
 from .search_engine import ZoteroSearchEngine
-from .text_analyzer import metadata_query_uses_unsupported_operators, parse_full_text_query
+from .text_analyzer import metadata_query_uses_wildcards, parse_full_text_query
 from .version import get_runtime_version
 
 # Module-level storage for last search results (single-user localhost app)
@@ -274,11 +274,10 @@ def create_app() -> Flask:
         config.metadata_search_mode = metadata_search_mode
 
         warnings: list[str] = []
-        if metadata_query_uses_unsupported_operators(zotero_query):
+        if metadata_query_uses_wildcards(zotero_query):
             warnings.append(
-                "Wildcards ('*') and parentheses are not supported in metadata queries. '*' is "
-                "passed to Zotero unchanged and matches literally; use AND, OR, commas, and "
-                "quoted phrases instead."
+                "Wildcards ('*') are not supported in metadata queries. '*' is passed to "
+                "Zotero unchanged and matches literally."
             )
 
         fulltext_terms: list[str] = []
@@ -335,6 +334,8 @@ def create_app() -> Flask:
         )
 
         summary = engine.get_search_summary(results) if results else "No results found."
+        if engine.query_interpretation:
+            summary += f" Metadata query interpreted as: {engine.query_interpretation}"
         return _render_search_page(
             config=config,
             form=form,
@@ -1076,7 +1077,7 @@ SEARCH_CONTENT_TEMPLATE = r"""
       <input type="text" id="zotero_query" name="zotero_query"
              value="{{ form.get('zotero_query', '') }}"
              placeholder='e.g. "career engagement" OR motivation' required>
-      <small>Use AND to require both terms, or OR and commas for alternatives. AND binds tighter than OR. Quote exact phrases; unquoted words are matched together without requiring adjacency.</small>
+      <small>Use AND to require both terms, or OR and commas for alternatives. AND binds tighter than OR. Quote exact phrases; unquoted words are matched together without requiring adjacency. Narrow by field with <code>by:smith</code>, <code>year:2018-2020</code>, <code>after:2020</code>, <code>journal:science</code>, <code>type:book</code>, or <code>tag:&quot;to read&quot;</code>, and group with parentheses.</small>
     </div>
 
     <div class="form-group">

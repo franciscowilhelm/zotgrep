@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Search conditions in metadata queries, following Zotero 11's quick search syntax: `by:`, `journal:`, `year:`, `before:`, `after:`, `added:`, `tag:`, `type:`, and others, written-out forms such as `creator is smith`, date and tag-count ranges, and `has doi` / `no tags`. ZotGrep shows how it interpreted them.
+- `--saved-search` runs a search saved in Zotero, by name or key, on its own or combined with `--zotero` and the other filters.
+- Parentheses in metadata queries, and quoted phrases next to other terms without `AND`.
+
+### Fixed
+
+- Quoted phrases such as `"Journal of Vocational Behavior"` no longer drop items that match on publication title, short title, court, or citation key. Previously only title, creators, and date were checked.
+- The Max Results limit is now applied after the tag, item type, and publication title filters and after phrase verification. Previously, filtered-out items could use up the limit and hide matching ones.
+
+### Changed
+
+- Metadata queries that look like a condition, such as `title is everything`, are now read as one. Quote them to search for the text.
+- Tag filters and multiple item types are now sent to Zotero instead of being applied only to the returned results.
+- Searches with a publication title filter or quoted phrase request all matches from Zotero, so very broad queries can take longer.
+- Updated the Pyzotero minimum and lockfile to 1.18.0.
+
 ## 3.2.1 - 2026-09-16
 
 ### Fixed

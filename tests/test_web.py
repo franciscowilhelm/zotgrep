@@ -149,7 +149,7 @@ class TestWebSettings(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         self.assertIn(
-            "Wildcards (&#39;*&#39;) and parentheses are not supported in metadata queries", html
+            "Wildcards (&#39;*&#39;) are not supported in metadata queries", html
         )
 
     def test_search_page_preserves_filter_values_on_fulltext_validation_error(self):

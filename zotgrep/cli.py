@@ -11,7 +11,7 @@ from typing import List, Tuple, Optional
 from .config import ZotGrepConfig, get_config, print_config_info
 from .search_engine import ZoteroSearchEngine
 from .result_handler import ResultHandler
-from .text_analyzer import metadata_query_uses_unsupported_operators, parse_full_text_query
+from .text_analyzer import metadata_query_uses_wildcards, parse_full_text_query
 from .version import get_runtime_version
 
 
@@ -48,7 +48,10 @@ Examples:
         parser.add_argument(
             '--zotero',
             type=str,
-            help='Zotero metadata query: AND, OR, commas, and double-quoted phrases are supported'
+            help=(
+                'Zotero metadata query: words, "quoted phrases", AND, OR, commas, parentheses, '
+                'and conditions such as by:smith, year:2018-2020, or tag:"to read"'
+            )
         )
 
         parser.add_argument(
@@ -88,6 +91,15 @@ Examples:
             '--collection',
             type=str,
             help='Filter results by Zotero collection key or exact collection name'
+        )
+
+        parser.add_argument(
+            '--saved-search',
+            type=str,
+            help=(
+                'Run a search saved in Zotero, by exact name or key. '
+                'Add --zotero to search within its results'
+            )
         )
 
         parser.add_argument(
@@ -307,6 +319,10 @@ Examples:
         if args.collection is not None:
             config.collection_filter = args.collection.strip() or None
 
+        saved_search = getattr(args, "saved_search", None)
+        if saved_search is not None:
+            config.saved_search = saved_search.strip() or None
+
         if args.tag_filter is not None:
             config.tag_filter = self._parse_csv_argument(args.tag_filter)
 
@@ -436,10 +452,13 @@ Examples:
                 return 1
             
             # Get search terms: prefer CLI args, else interactive
-            if args.zotero:
-                metadata_query = args.zotero.strip()
+            if args.saved_search is not None and not args.saved_search.strip():
+                print("Error: --saved-search argument cannot be empty.")
+                return 1
+            if args.zotero or args.saved_search:
+                metadata_query = (args.zotero or "").strip()
                 full_text_query = args.fulltext or ""
-                if not metadata_query:
+                if args.zotero and not metadata_query:
                     print("Error: --zotero argument cannot be empty.")
                     return 1
                 if args.metadata_only and args.fulltext:
@@ -448,11 +467,10 @@ Examples:
             else:
                 metadata_query, full_text_query = self.get_search_terms_interactive()
 
-            if metadata_query_uses_unsupported_operators(metadata_query):
+            if metadata_query_uses_wildcards(metadata_query):
                 print(
-                    "Warning: wildcards ('*') and parentheses are not supported in metadata "
-                    "queries. '*' is passed to Zotero unchanged and matches literally; use AND, "
-                    "OR, commas, and quoted phrases instead."
+                    "Warning: wildcards ('*') are not supported in metadata queries. "
+                    "'*' is passed to Zotero unchanged and matches literally."
                 )
 
             full_text_terms: List[str] = []
@@ -495,7 +513,7 @@ Examples:
                 metadata_query=metadata_query,
                 full_text_terms=full_text_terms,
                 include_abstract=not args.no_abstract,
-                allow_interactive_output=not bool(args.zotero),
+                allow_interactive_output=not bool(args.zotero or args.saved_search),
                 context_window=config.context_sentence_window,
                 search_timestamp=None,  # Could be set to now or from results if needed
                 metadata_filters=search_engine.get_metadata_filters_for_output(),
